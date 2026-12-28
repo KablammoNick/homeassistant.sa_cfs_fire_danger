@@ -13,6 +13,16 @@ from .parser import forecast_for
 MANUFACTURER = "SA Country Fire Service"
 
 
+def summary_device_info() -> DeviceInfo:
+    """Return the device for entities covering the whole feed."""
+    return DeviceInfo(
+        identifiers={(DOMAIN, DOMAIN)},
+        name="SA CFS Fire Danger",
+        manufacturer=MANUFACTURER,
+        entry_type=DeviceEntryType.SERVICE,
+    )
+
+
 class CFSDistrictEntity(CoordinatorEntity[CFSDataUpdateCoordinator]):
     """An entity belonging to one fire ban district device."""
 

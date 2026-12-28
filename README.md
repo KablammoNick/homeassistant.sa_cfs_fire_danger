@@ -17,12 +17,12 @@ If you're here, you've probably been sent the link to test for me, or you're ver
 ## Installation
 Install as a custom repository in HACS, and the config flow will let you select which districts you want to monitor.
 
-Four [dashboard cards](#dashboard-cards) come with the integration and load automatically. You don't need to install any other custom cards.
+Five [dashboard cards](#dashboard-cards) come with the integration and load automatically. You don't need to install any other custom cards.
 
 > **v0.2.0 is a breaking change.** Entity IDs and attributes have changed (see below). Old `sensor.sa_cfs_<district>` entities are removed automatically; update your dashboards and automations.
 
 ## Data Refresh
-The CFS feed is fetched every 60 minutes. `sensor.sa_cfs_fire_danger_summary` shows when the CFS issued the current forecast.
+The CFS usually updates the ratings between 4:30 and 5:30 pm. The feed is fetched every 5 minutes from 4:30 to 5:45 pm South Australian time, and every 60 minutes for the rest of the day. `sensor.sa_cfs_fire_danger_summary` shows when the CFS issued the current forecast.
 
 Days always follow the **South Australian local date**: `day_1` is today in Adelaide, `day_2` is tomorrow, and so on. If the feed has more than one forecast period for the same date, the latest one is used. If the feed has no forecast for a date (it usually covers about 4–5 days), that day's attributes are empty (`null`). Later days are not shifted forward to fill the gap.
 
@@ -70,6 +70,48 @@ districts:
   mount_lofty_ranges: {name: Mount Lofty Ranges, rating: Moderate, level: 1, fbi: 15, fire_ban: false}
   # ...one entry for each of the 15 districts
 ```
+
+## Update event: `event.sa_cfs_fire_danger_forecast_update`
+Always created. It fires once each time the forecast changes for any district you selected in the integration. Its state is the time the change was found, and `event_type` says what happened:
+
+| `event_type` | Meaning |
+| :-- | :-- |
+| `ratings_updated` | Ratings or FBI changed, or a new forecast day was added |
+| `fire_ban_issued` | At least one selected district has a new total fire ban |
+| `fire_ban_lifted` | A total fire ban was withdrawn, and no new ones were issued |
+
+| Attribute | Comments |
+| :-- | :-- |
+| `issued` | When the CFS issued the forecast |
+| `districts` | One entry per changed district: `key`, `name`, `fire_ban_issued`, `fire_ban_lifted` and `forecast` |
+
+Each `forecast` entry has `day_number` (1 = today), `date`, `day`, `rating`, `level`, `fbi`, `fire_ban`, `previous_rating` (only when the rating changed) and `fire_ban_change` (`issued`, `lifted` or empty).
+
+The last forecast is saved, so an update published while Home Assistant is restarting is still reported. Nothing fires if the CFS reissues an identical forecast. The first fetch after installing doesn't fire either, because there's nothing to compare it with.
+
+## Notifications
+The integration includes an automation blueprint that notifies you when ratings are updated or a total fire ban is issued or lifted.
+
+[![Import the blueprint into Home Assistant](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FKablammoNick%2Fhomeassistant.sa_cfs_fire_danger%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fsa_cfs_fire_danger%2Fforecast_update.yaml)
+
+1. Import the blueprint with the button above.
+2. Select **Create automation**.
+3. Choose the districts and the phones to notify, then save.
+
+You get one notification per update, covering all your chosen districts. For example:
+
+> **Total fire ban issued: Flinders**<br>
+> Flinders: Tomorrow Extreme (was High), TOTAL FIRE BAN issued
+
+| Option | Default | Comments |
+| :-- | :-- | :-- |
+| Districts | all selected in the integration | |
+| Notify when ratings are updated | on | Turn off to be told only about total fire bans |
+| Phones and tablets to notify | none | Devices with the Home Assistant app |
+| Also show in Home Assistant's notifications panel | off | |
+| Other actions | none | Can use `{{ title }}`, `{{ message }}` and `{{ fire_ban_issued }}` |
+
+Don't rely on these notifications alone for your safety. Check the [CFS website](https://www.cfs.sa.gov.au) too.
 
 ## District devices
 Each district you select in the config flow becomes a device, **SA CFS &lt;District&gt;**, with these entities:
@@ -121,6 +163,7 @@ These cards come with the integration. Add them from the card picker (search for
 | [District Forecast Card](#district-forecast-card) | Day-by-day forecast for one district |
 | [Forecast Table Card](#forecast-table-card) | Multi-day forecast for several districts |
 | [Map Card](#map-card) | Map of all 15 districts, with buttons to switch days |
+| [Latest Update Card](#latest-update-card) | What changed in the latest CFS update, including new total fire bans |
 
 If a card is missing from the card picker after an update, check **Settings → Dashboards → ⋮ → Resources** for an entry pointing at `sa-cfs-fire-danger-card.js` and delete it. The integration loads the cards itself, and an extra copy can stop new cards from appearing. Then reload the page.
 
@@ -215,6 +258,25 @@ show_footer: true        # "Issued ..." footer
 ```
 
 District boundaries come from the CFS fire danger map (`South_Australia_Fire_Danger_Ratings_Day_0.geojson`). They're simplified and built into the card by `tools/build_map.py`, so the card doesn't download anything. To update them, replace `tools/fire_ban_districts.geojson` and run `python3 tools/build_map.py`.
+
+### Latest Update Card
+Shows what changed in the latest CFS update for the districts you selected: tomorrow's rating, any other day whose rating changed, and total fire bans issued or lifted. It reads the [update event](#update-event-eventsa_cfs_fire_danger_forecast_update), so it's empty until the first update after you install.
+
+<img width="480" alt="Latest update card" src="docs/update-card.png" />
+
+Card picker name: "SA CFS Fire Danger Latest Update".
+
+```yaml
+type: custom:sa-cfs-fire-danger-update-card
+show_title: true
+# title: CFS update      # optional; defaults to "Latest Fire Danger Update"
+# districts:             # optional; defaults to every district you selected
+#   - flinders
+#   - mount_lofty_ranges
+day_names: long          # long = Monday, short = Mon
+show_fbi: true
+show_footer: true        # "Issued ..." footer
+```
 
 ## Other dashboard examples
 You can also build displays from the sensors with standard and third-party cards. These examples use the Flinders district.

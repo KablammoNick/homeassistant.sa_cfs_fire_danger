@@ -13,9 +13,9 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
 from .const import CONF_DISTRICTS, DOMAIN
-from .coordinator import CFSDataUpdateCoordinator, CFSRuntimeData
+from .coordinator import CFSDataUpdateCoordinator, CFSRuntimeData, baseline_store
 
-PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR]
+PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.EVENT]
 STATIC_URL = f"/hacsfiles/{DOMAIN}"
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -67,7 +67,7 @@ def _remove_stale_entries(
     hass: HomeAssistant, entry: ConfigEntry, selected: list[str]
 ) -> None:
     """Remove entities and devices for deselected districts and old (pre-0.2) sensors."""
-    expected_ids = {f"{DOMAIN}_summary"} | {
+    expected_ids = {f"{DOMAIN}_summary", f"{DOMAIN}_forecast_update"} | {
         f"{DOMAIN}_{key}_{suffix}" for key in selected for suffix in DISTRICT_ENTITY_SUFFIXES
     }
     ent_reg = er.async_get(hass)
@@ -88,6 +88,11 @@ def _remove_stale_entries(
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Delete the saved forecast when the integration is removed."""
+    await baseline_store(hass).async_remove()
 
 
 async def update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
