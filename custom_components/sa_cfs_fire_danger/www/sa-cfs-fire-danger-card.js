@@ -567,9 +567,14 @@ class SaCfsFireDangerTableCard extends LitElement {
     if (!summary || !summary.state || ["unknown", "unavailable"].includes(summary.state)) {
       return "";
     }
-    const when = new Date(summary.state);
+    const formatted = this._formatTime(summary.state);
+    return formatted ? html`<div class="footer">Issued ${formatted}</div>` : "";
+  }
+
+  _formatTime(value) {
+    const when = new Date(value);
     if (isNaN(when)) return "";
-    const formatted = when.toLocaleString(this.hass.locale?.language || undefined, {
+    return when.toLocaleString(this.hass.locale?.language || undefined, {
       weekday: "short",
       day: "numeric",
       month: "short",
@@ -577,7 +582,6 @@ class SaCfsFireDangerTableCard extends LitElement {
       minute: "2-digit",
       timeZone: this.hass.config?.time_zone || undefined,
     });
-    return html`<div class="footer">Issued ${formatted}</div>`;
   }
 
   render() {
@@ -1619,3 +1623,317 @@ class SaCfsFireDangerMapCard extends SaCfsFireDangerTableCard {
 }
 
 defineElement("sa-cfs-fire-danger-map-card", SaCfsFireDangerMapCard);
+
+/* ===========================================================
+ * LATEST UPDATE CARD
+ * =========================================================== */
+registerCard({
+  type: "sa-cfs-fire-danger-update-card",
+  name: "SA CFS Fire Danger Latest Update",
+  description: "What changed in the latest CFS update: new ratings and total fire bans issued or lifted.",
+  preview: true,
+  configurable: true,
+});
+
+const UPDATE_ENTITY = "event.sa_cfs_fire_danger_forecast_update";
+const UPDATE_TITLE = "Latest Fire Danger Update";
+const UPDATE_DEFAULTS = {
+  show_title: true,
+  day_names: "long",
+  show_fbi: true,
+  show_footer: true,
+};
+
+class SaCfsFireDangerUpdateCardEditor extends LitElement {
+  static get properties() {
+    return {
+      hass: {},
+      _config: {},
+    };
+  }
+
+  setConfig(config) {
+    this._config = { ...config };
+  }
+
+  _schema() {
+    return [
+      { name: "show_title", selector: { boolean: {} } },
+      { name: "title", selector: { text: {} } },
+      {
+        name: "districts",
+        selector: {
+          select: {
+            multiple: true,
+            options: Object.entries(DISTRICTS)
+              .map(([value, { name }]) => ({ value, label: name }))
+              .sort((a, b) => a.label.localeCompare(b.label)),
+          },
+        },
+      },
+      {
+        name: "day_names",
+        selector: {
+          select: {
+            mode: "dropdown",
+            options: [
+              { value: "short", label: "Short (Mon)" },
+              { value: "long", label: "Long (Monday)" },
+            ],
+          },
+        },
+      },
+      { name: "show_fbi", selector: { boolean: {} } },
+      { name: "show_footer", selector: { boolean: {} } },
+    ];
+  }
+
+  _computeLabel(schema) {
+    return {
+      show_title: "Show title",
+      title: `Title (leave empty for "${UPDATE_TITLE}")`,
+      districts: "Districts (leave empty for all selected in the integration)",
+      day_names: "Day names",
+      show_fbi: "Show fire behaviour index",
+      show_footer: "Show issued time footer",
+    }[schema.name];
+  }
+
+  _valueChanged(ev) {
+    this.dispatchEvent(
+      new CustomEvent("config-changed", {
+        detail: { config: ev.detail.value },
+        bubbles: true,
+        composed: true,
+      })
+    );
+  }
+
+  render() {
+    if (!this.hass || !this._config) return html``;
+
+    return html`
+      <ha-form
+        .hass=${this.hass}
+        .data=${{ ...UPDATE_DEFAULTS, ...this._config }}
+        .schema=${this._schema()}
+        .computeLabel=${this._computeLabel}
+        @value-changed=${this._valueChanged}
+      ></ha-form>
+    `;
+  }
+}
+
+defineElement("sa-cfs-fire-danger-update-card-editor", SaCfsFireDangerUpdateCardEditor);
+
+class SaCfsFireDangerUpdateCard extends SaCfsFireDangerTableCard {
+  static getConfigElement() {
+    return document.createElement("sa-cfs-fire-danger-update-card-editor");
+  }
+
+  static getStubConfig() {
+    return {};
+  }
+
+  setConfig(config) {
+    if (config.day_names && !["short", "long"].includes(config.day_names)) {
+      throw new Error("day_names must be short or long");
+    }
+    if (config.districts && !Array.isArray(config.districts)) {
+      throw new Error("districts must be a list");
+    }
+    this.config = { ...UPDATE_DEFAULTS, ...config };
+  }
+
+  _districts(event) {
+    const wanted = this.config.districts || [];
+    return (event?.attributes.districts || []).filter(
+      (d) => !wanted.length || wanted.includes(d.key)
+    );
+  }
+
+  _renderHeadline(event, districts) {
+    const names = (field) =>
+      districts
+        .filter((d) => d[field])
+        .map((d) => d.name)
+        .join(", ");
+    const issued = names("fire_ban_issued");
+    const lifted = names("fire_ban_lifted");
+    return html`
+      ${issued
+        ? html`<div class="headline ban-issued">Total fire ban issued: ${issued}</div>`
+        : ""}
+      ${lifted ? html`<div class="headline">Total fire ban lifted: ${lifted}</div>` : ""}
+      <div class="updated" @click=${() => this._moreInfo(UPDATE_ENTITY)}>
+        Forecast updated ${this._formatTime(event.state)}
+      </div>
+    `;
+  }
+
+  _renderDay(day) {
+    const style = RATING_STYLES[day.rating] || RATING_STYLES["No Rating"];
+    const [, month, date] = day.date.split("-");
+    return html`
+      <div class="day">
+        <div class="day-name">
+          ${formatDayName(day.day, this.config.day_names)}
+          <span class="muted small">${date}/${month}</span>
+        </div>
+        <div class="day-detail">
+          ${day.rating
+            ? html`<span
+                class="rating chip ${day.rating === "No Rating" ? "no-rating" : ""}"
+                style="background:${style.background};color:${style.color}"
+                >${day.rating}</span
+              >`
+            : html`<span class="muted">–</span>`}
+          ${day.previous_rating
+            ? html`<span class="muted small">was ${day.previous_rating}</span>`
+            : ""}
+          ${this.config.show_fbi && day.fbi !== null && day.fbi !== undefined
+            ? html`<span class="muted small">FBI ${day.fbi}</span>`
+            : ""}
+          ${day.fire_ban
+            ? html`<span class="fire-ban chip"
+                >TOTAL FIRE BAN${day.fire_ban_change === "issued" ? " ISSUED" : ""}</span
+              >`
+            : ""}
+          ${day.fire_ban_change === "lifted"
+            ? html`<span class="lifted chip">Fire ban lifted</span>`
+            : ""}
+        </div>
+      </div>
+    `;
+  }
+
+  _renderDistrict(district) {
+    // The day after the update is always shown: it's what the CFS update is for.
+    const days = district.forecast.filter(
+      (day) => day.day_number === 2 || day.previous_rating || day.fire_ban_change
+    );
+    return html`
+      <div class="update-district">
+        <div class="name">${district.name}</div>
+        ${days.length
+          ? days.map((day) => this._renderDay(day))
+          : html`<div class="muted small">Forecast updated</div>`}
+      </div>
+    `;
+  }
+
+  render() {
+    if (!this.hass || !this.config) return html``;
+
+    const event = this.hass.states[UPDATE_ENTITY];
+    const hasEvent = event && !["unknown", "unavailable"].includes(event.state);
+    const districts = hasEvent ? this._districts(event) : [];
+    const title = this.config.show_title ? this.config.title || UPDATE_TITLE : undefined;
+
+    let content;
+    if (!event) {
+      content = html`<div class="none">Entity not found: ${UPDATE_ENTITY}</div>`;
+    } else if (!hasEvent) {
+      content = html`<div class="none">
+        No updates yet. The CFS usually updates the ratings between 4:30 and 5:30 pm.
+      </div>`;
+    } else if (!districts.length) {
+      content = html`<div class="none">
+        No changes for these districts in the latest update (${this._formatTime(event.state)}).
+      </div>`;
+    } else {
+      content = html`
+        ${this._renderHeadline(event, districts)}
+        ${districts.map((district) => this._renderDistrict(district))}
+      `;
+    }
+
+    return html`
+      <ha-card .header=${title}>
+        <div class="card-content">${content} ${this._renderFooter()}</div>
+      </ha-card>
+    `;
+  }
+
+  static get styles() {
+    return [
+      super.styles,
+      css`
+        .headline {
+          font-weight: 700;
+          border-radius: 4px;
+          padding: 8px 10px;
+          margin-bottom: 8px;
+          border: 1px solid var(--divider-color);
+        }
+
+        .headline.ban-issued {
+          background: #ff0000;
+          border-color: #ff0000;
+          color: #ffffff;
+        }
+
+        .updated {
+          cursor: pointer;
+          color: var(--secondary-text-color);
+          margin-bottom: 8px;
+        }
+
+        .update-district {
+          border-top: 1px solid var(--divider-color);
+          padding: 8px 0;
+        }
+
+        .name {
+          font-weight: 500;
+          margin-bottom: 4px;
+        }
+
+        .day {
+          display: flex;
+          gap: 8px;
+          align-items: baseline;
+          padding: 2px 0;
+        }
+
+        .day-name {
+          flex: 0 0 36%;
+        }
+
+        .day-detail {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 4px 8px;
+          align-items: baseline;
+        }
+
+        .chip,
+        .rating.no-rating.chip {
+          padding: 2px 8px;
+          margin-top: 0;
+          font-size: 0.9em;
+        }
+
+        .lifted {
+          border: 1px solid var(--divider-color);
+          border-radius: 4px;
+        }
+
+        .muted {
+          color: var(--secondary-text-color);
+        }
+
+        .small {
+          font-size: 0.85em;
+        }
+      `,
+    ];
+  }
+
+  getCardSize() {
+    const event = this.hass?.states[UPDATE_ENTITY];
+    return 2 + 2 * (this.config ? this._districts(event).length : 0);
+  }
+}
+
+defineElement("sa-cfs-fire-danger-update-card", SaCfsFireDangerUpdateCard);

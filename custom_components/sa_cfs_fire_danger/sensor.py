@@ -10,13 +10,12 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN, MAX_FORECAST_DAYS, RATINGS
 from .coordinator import CFSDataUpdateCoordinator, sa_today
-from .entity import MANUFACTURER, CFSDistrictEntity
+from .entity import CFSDistrictEntity, summary_device_info
 from .parser import forecast_dates, forecast_for
 
 
@@ -100,12 +99,7 @@ class CFSSummarySensor(CoordinatorEntity[CFSDataUpdateCoordinator], SensorEntity
 
     def __init__(self, coordinator: CFSDataUpdateCoordinator) -> None:
         super().__init__(coordinator)
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, DOMAIN)},
-            name="SA CFS Fire Danger",
-            manufacturer=MANUFACTURER,
-            entry_type=DeviceEntryType.SERVICE,
-        )
+        self._attr_device_info = summary_device_info()
 
     @property
     def native_value(self) -> datetime | None:

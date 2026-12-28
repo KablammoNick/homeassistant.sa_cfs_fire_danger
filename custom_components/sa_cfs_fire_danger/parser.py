@@ -81,6 +81,10 @@ def parse_feed(xml_data: str, local_tz: tzinfo) -> dict:
     root = ET.fromstring(xml_data)
 
     issued = _parse_datetime(root.findtext("updated"), local_tz)
+    if issued is not None:
+        # The feed always writes +09:30 here, even during daylight saving, but the
+        # clock time is correct SA local time. Keep it and use the real offset.
+        issued = issued.replace(tzinfo=local_tz)
 
     districts: dict[str, dict] = {}
     for area in root.findall('./forecast/area[@type="fire-district"]'):

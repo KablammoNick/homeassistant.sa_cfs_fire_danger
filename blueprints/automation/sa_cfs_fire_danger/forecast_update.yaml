@@ -1,0 +1,141 @@
+blueprint:
+  name: SA CFS fire danger update
+  description: >-
+    Sends a notification when the CFS updates the fire danger ratings, or issues
+    or lifts a total fire ban, for the districts you choose. Needs the SA CFS
+    Fire Danger integration, v0.2.6 or later.
+  domain: automation
+  source_url: https://github.com/KablammoNick/homeassistant.sa_cfs_fire_danger/blob/main/blueprints/automation/sa_cfs_fire_danger/forecast_update.yaml
+  homeassistant:
+    min_version: 2024.11.0
+  input:
+    districts:
+      name: Districts
+      description: >-
+        Leave empty for every district selected in the integration. A district
+        that isn't selected there never sends a notification.
+      default: []
+      selector:
+        select:
+          multiple: true
+          options:
+            - { value: adelaide_metropolitan, label: Adelaide Metropolitan }
+            - { value: eastern_eyre_peninsula, label: Eastern Eyre Peninsula }
+            - { value: flinders, label: Flinders }
+            - { value: kangaroo_island, label: Kangaroo Island }
+            - { value: lower_eyre_peninsula, label: Lower Eyre Peninsula }
+            - { value: lower_south_east, label: Lower South East }
+            - { value: mid_north, label: Mid North }
+            - { value: mount_lofty_ranges, label: Mount Lofty Ranges }
+            - { value: murraylands, label: Murraylands }
+            - { value: north_east_pastoral, label: North East Pastoral }
+            - { value: north_west_pastoral, label: North West Pastoral }
+            - { value: riverland, label: Riverland }
+            - { value: upper_south_east, label: Upper South East }
+            - { value: west_coast, label: West Coast }
+            - { value: yorke_peninsula, label: Yorke Peninsula }
+    notify_ratings:
+      name: Notify when ratings are updated
+      description: Turn off to be told only about total fire bans.
+      default: true
+      selector:
+        boolean:
+    notify_devices:
+      name: Phones and tablets to notify
+      description: Devices with the Home Assistant app.
+      default: []
+      selector:
+        device:
+          multiple: true
+          filter:
+            - integration: mobile_app
+    persistent:
+      name: Also show in Home Assistant's notifications panel
+      default: false
+      selector:
+        boolean:
+    extra_actions:
+      name: Other actions
+      description: >-
+        Optional. Anything else to run, such as a speaker announcement. The
+        templates {{ title }}, {{ message }} and {{ fire_ban_issued }} are available.
+      default: []
+      selector:
+        action:
+
+mode: queued
+max: 10
+
+triggers:
+  - trigger: state
+    entity_id: event.sa_cfs_fire_danger_forecast_update
+    # Restarts and reloads bring back the previous event; that isn't a new one.
+    not_from: unavailable
+    not_to:
+      - unavailable
+      - unknown
+
+variables:
+  selected: !input districts
+  notify_ratings: !input notify_ratings
+  devices: !input notify_devices
+  persistent: !input persistent
+  updates: >-
+    {% set ns = namespace(items=[]) %}
+    {% for d in trigger.to_state.attributes.get('districts', []) %}
+      {% if (not selected or d.key in selected)
+            and (notify_ratings or d.fire_ban_issued or d.fire_ban_lifted) %}
+        {% set ns.items = ns.items + [d] %}
+      {% endif %}
+    {% endfor %}
+    {{ ns.items }}
+  fire_ban_issued: "{{ updates | selectattr('fire_ban_issued') | list | count > 0 }}"
+  title: >-
+    {% set issued = updates | selectattr('fire_ban_issued') | map(attribute='name') | list %}
+    {% set lifted = updates | selectattr('fire_ban_lifted') | map(attribute='name') | list %}
+    {% if issued %}Total fire ban issued: {{ issued | join(', ') }}
+    {% elif lifted %}Total fire ban lifted: {{ lifted | join(', ') }}
+    {% else %}Fire danger ratings updated{% endif %}
+  message: >-
+    {% set ns = namespace(lines=[]) %}
+    {% for d in updates %}
+      {% set day = namespace(parts=[]) %}
+      {% for f in d.forecast if f.day_number == 2 or f.previous_rating or f.fire_ban_change %}
+        {% set label = {1: 'Today', 2: 'Tomorrow'}.get(f.day_number, f.day) %}
+        {% set was = ' (was ' ~ f.previous_rating ~ ')' if f.previous_rating else '' %}
+        {% set ban = ', TOTAL FIRE BAN ' ~ f.fire_ban_change if f.fire_ban_change
+                     else ', total fire ban' if f.fire_ban else '' %}
+        {% set day.parts = day.parts + [label ~ ' ' ~ (f.rating or 'rating not available') ~ was ~ ban] %}
+      {% endfor %}
+      {% set ns.lines = ns.lines + [d.name ~ ': ' ~ (day.parts | join('; ') or 'forecast updated')] %}
+    {% endfor %}
+    {{ ns.lines | join('\n') }}
+
+conditions:
+  - condition: template
+    value_template: "{{ trigger.from_state is not none and updates | count > 0 }}"
+
+actions:
+  - repeat:
+      for_each: "{{ devices }}"
+      sequence:
+        - action: "notify.mobile_app_{{ device_attr(repeat.item, 'name') | slugify }}"
+          # One phone failing shouldn't stop the others.
+          continue_on_error: true
+          data:
+            title: "{{ title }}"
+            message: "{{ message }}"
+            data:
+              ttl: 0
+              priority: high
+  - if:
+      - condition: template
+        value_template: "{{ persistent }}"
+    then:
+      - action: persistent_notification.create
+        data:
+          title: "{{ title }}"
+          message: "{{ message | replace('\n', '\n\n') }}"
+          notification_id: sa_cfs_fire_danger_update
+  - choose: []
+    default: !input extra_actions

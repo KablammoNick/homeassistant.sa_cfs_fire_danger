@@ -38,6 +38,11 @@ def test_parse_feed(feed_xml):
     assert mlr["days"][date(2026, 10, 5)]["rating"] == "Catastrophic"
 
 
+def test_issued_ignores_wrong_offset_in_daylight_saving(feed_xml):
+    feed = parse_feed(feed_xml.replace("16:00:00+10:30", "16:00:00+09:30"), SA)
+    assert feed["issued"].isoformat() == "2026-10-04T16:00:00+10:30"
+
+
 def test_forecast_for_missing_day(feed_xml):
     feed = parse_feed(feed_xml, SA)
     assert forecast_for(feed["districts"]["flinders"], date(2026, 10, 9)) == {
